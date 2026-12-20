@@ -10,6 +10,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.DashPathEffect;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.RadialGradient;
 import android.graphics.RectF;
 import android.graphics.Shader;
@@ -31,9 +32,9 @@ import java.io.PrintWriter;
 import java.io.StringWriter;
 
 public class MainActivity extends Activity {
-    static final int CY = Color.parseColor("#19E3FF");
-    static final int GOLD = Color.parseColor("#FFB300");
-    static final int BG = Color.parseColor("#02070B");
+    static final int CY = Color.parseColor("#FF8A1A");
+    static final int GOLD = Color.parseColor("#FFC24D");
+    static final int BG = Color.parseColor("#070302");
 
     private TextView status;
     private TextView diagView;
@@ -90,7 +91,7 @@ public class MainActivity extends Activity {
         b.setTextColor(filled ? BG : CY);
         GradientDrawable g = new GradientDrawable();
         g.setCornerRadius(dp(6));
-        g.setColor(filled ? CY : Color.parseColor("#06222F"));
+        g.setColor(filled ? CY : Color.parseColor("#1E0E04"));
         g.setStroke(dp(1), CY);
         b.setBackground(g);
         b.setStateListAnimator(null);
@@ -122,6 +123,7 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         final SharedPreferences sp = getSharedPreferences("j", MODE_PRIVATE);
         lastCrash = sp.getString("crash", "");
+        JarvisService.HINDI = sp.getBoolean("hindi", true);
         final Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler((th, ex) -> {
             StringWriter sw = new StringWriter();
@@ -141,7 +143,7 @@ public class MainActivity extends Activity {
         title.setShadowLayer(16, 0, 0, CY);
         root.addView(title);
 
-        TextView sub = text("JUST A RATHER VERY INTELLIGENT SYSTEM", 9, Color.parseColor("#5FA8B8"), false);
+        TextView sub = text("JUST A RATHER VERY INTELLIGENT SYSTEM", 9, Color.parseColor("#B88A5F"), false);
         sub.setLetterSpacing(0.12f);
         root.addView(sub);
 
@@ -153,7 +155,7 @@ public class MainActivity extends Activity {
         stateView.setLetterSpacing(0.12f);
         root.addView(stateView);
 
-        status = text("Tap START, then say:  Jarvis, open YouTube", 12, Color.parseColor("#9FD8E6"), false);
+        status = text("Tap START, then say:  Jarvis, open YouTube", 12, Color.parseColor("#FFD9B0"), false);
         status.setPadding(0, dp(8), 0, dp(14));
         root.addView(status);
 
@@ -173,18 +175,31 @@ public class MainActivity extends Activity {
                 startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))), weight());
         root.addView(row2);
 
+        LinearLayout row3 = row();
+        final Button langBtn = hudButton(JarvisService.HINDI ? "भाषा: हिंदी" : "LANG: ENGLISH", false, 11, null);
+        langBtn.setOnClickListener(v -> {
+            JarvisService.HINDI = !JarvisService.HINDI;
+            sp.edit().putBoolean("hindi", JarvisService.HINDI).commit();
+            langBtn.setText(JarvisService.HINDI ? "भाषा: हिंदी" : "LANG: ENGLISH");
+        });
+        row3.addView(langBtn, weight());
+        row3.addView(hudButton("APP PERMISSIONS", false, 11, v ->
+                startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:" + getPackageName())))), weight());
+        root.addView(row3);
+
         TextView logLabel = text("// SYSTEM LOG", 10, GOLD, true);
         logLabel.setGravity(Gravity.START);
         logLabel.setPadding(0, dp(18), 0, dp(4));
         root.addView(logLabel, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        diagView = text("", 11, Color.parseColor("#7FD6E8"), false);
+        diagView = text("", 11, Color.parseColor("#FFC98A"), false);
         diagView.setGravity(Gravity.START);
         diagView.setPadding(dp(10), dp(10), dp(10), dp(10));
         GradientDrawable box = new GradientDrawable();
-        box.setColor(Color.parseColor("#04141C"));
-        box.setStroke(dp(1), Color.parseColor("#0A7FA0"));
+        box.setColor(Color.parseColor("#120804"));
+        box.setStroke(dp(1), Color.parseColor("#8A3A00"));
         box.setCornerRadius(dp(6));
         diagView.setBackground(box);
         root.addView(diagView, new LinearLayout.LayoutParams(
@@ -238,11 +253,19 @@ public class MainActivity extends Activity {
 }
 
 class ReactorView extends View {
+    private static final int ORG = Color.parseColor("#FF7A00");
+    private static final int AMB = Color.parseColor("#FFC24D");
+    private static final int RED = Color.parseColor("#FF3A00");
+    private static final int HOT = Color.parseColor("#FFF1C0");
+
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path path = new Path();
     private final RectF r = new RectF();
     private boolean on = false;
     private boolean talk = false;
     private long pulseAt = 0;
+    private float spin = 0f;
+    private long last = 0;
 
     ReactorView(Context c) {
         super(c);
@@ -258,14 +281,8 @@ class ReactorView extends View {
         pulseAt = System.currentTimeMillis();
     }
 
-    private void arc(Canvas c, float cx, float cy, float rad, float start, float sweep, float width, int color) {
-        p.setStyle(Paint.Style.STROKE);
-        p.setStrokeWidth(width);
-        p.setColor(color);
-        p.setShadowLayer(10, 0, 0, color);
-        r.set(cx - rad, cy - rad, cx + rad, cy + rad);
-        c.drawArc(r, start, sweep, false, p);
-        p.clearShadowLayer();
+    private static float fr(float x) {
+        return x - (float) Math.floor(x);
     }
 
     @Override
@@ -275,75 +292,133 @@ class ReactorView extends View {
         float h = getHeight();
         float cx = w / 2f;
         float cy = h / 2f;
-        float R = Math.min(w, h) / 2f - 10f;
+        float R = Math.min(w, h) / 2f - 6f;
         long now = System.currentTimeMillis();
-        float t = now / 1000f;
-        float speed = on ? 1f : 0.25f;
-        float beat = 0.5f + 0.5f * (float) Math.sin(t * (talk ? 9f : on ? 3f : 1.2f));
+        if (last == 0) last = now;
+        float dt = Math.min(0.05f, (now - last) / 1000f);
+        last = now;
+        float speed = talk ? 2.2f : on ? 1f : 0.3f;
+        spin += dt * speed;
+        float t = spin;
+        float beat = 0.5f + 0.5f * (float) Math.sin(now / 1000f * (talk ? 10f : on ? 3f : 1.2f));
         float flash = Math.max(0f, 1f - (now - pulseAt) / 700f);
-        int main = on ? MainActivity.CY : Color.parseColor("#2A7F90");
-        int bright = on ? Color.parseColor("#BFF8FF") : Color.parseColor("#5FA8B8");
+        float inten = on ? 1f : 0.45f;
 
-        // soft glow
-        int ga = (int) Math.min(255, (on ? 70 : 30) + 70 * beat + 90 * flash);
+        // fiery glow
+        int ga = (int) Math.min(255, (on ? 90 : 40) + 60 * beat + 90 * flash);
         p.setStyle(Paint.Style.FILL);
-        p.setShader(new RadialGradient(cx, cy, R, new int[]{Color.argb(ga, 25, 227, 255),
+        p.setShader(new RadialGradient(cx, cy, R, new int[]{Color.argb(ga, 255, 90, 0),
                 Color.TRANSPARENT}, null, Shader.TileMode.CLAMP));
         c.drawCircle(cx, cy, R, p);
         p.setShader(null);
 
-        // outer thin ring
-        arc(c, cx, cy, R * 0.98f, 0, 360, 1.5f, Color.argb(120, 25, 227, 255));
-
-        // gold brackets
-        float rot1 = t * 12f * speed;
-        for (int i = 0; i < 4; i++) {
-            arc(c, cx, cy, R * 0.9f, rot1 + i * 90f - 12f, 24f, 5f, MainActivity.GOLD);
+        // rotating wireframe sphere
+        float Rs = R * 0.5f;
+        float a = t * 0.6f;
+        float ca = (float) Math.cos(a);
+        float sa = (float) Math.sin(a);
+        float cb = (float) Math.cos(0.45f);
+        float sb = (float) Math.sin(0.45f);
+        path.reset();
+        int M = 8;
+        int N = 28;
+        for (int i = 0; i < M; i++) {
+            float th = (float) (i * Math.PI / M);
+            for (int k = 0; k <= N; k++) {
+                float ph = (float) (k * 2 * Math.PI / N);
+                float x0 = (float) (Math.cos(ph) * Math.cos(th));
+                float z0 = (float) (Math.cos(ph) * Math.sin(th));
+                float y0 = (float) Math.sin(ph);
+                float x1 = x0 * ca + z0 * sa;
+                float z1 = -x0 * sa + z0 * ca;
+                float y1 = y0 * cb - z1 * sb;
+                if (k == 0) path.moveTo(cx + x1 * Rs, cy + y1 * Rs);
+                else path.lineTo(cx + x1 * Rs, cy + y1 * Rs);
+            }
         }
-
-        // tick ring
-        c.save();
-        c.rotate(-t * 8f * speed, cx, cy);
+        for (int j = 0; j < 5; j++) {
+            float lat = (j - 2) * 0.5f;
+            for (int k = 0; k <= N; k++) {
+                float ph = (float) (k * 2 * Math.PI / N);
+                float x0 = (float) (Math.cos(lat) * Math.cos(ph));
+                float z0 = (float) (Math.cos(lat) * Math.sin(ph));
+                float y0 = (float) Math.sin(lat);
+                float x1 = x0 * ca + z0 * sa;
+                float z1 = -x0 * sa + z0 * ca;
+                float y1 = y0 * cb - z1 * sb;
+                if (k == 0) path.moveTo(cx + x1 * Rs, cy + y1 * Rs);
+                else path.lineTo(cx + x1 * Rs, cy + y1 * Rs);
+            }
+        }
         p.setStyle(Paint.Style.STROKE);
-        p.setColor(Color.argb(200, 25, 227, 255));
-        for (int i = 0; i < 72; i++) {
-            float len = (i % 6 == 0) ? R * 0.07f : R * 0.035f;
-            p.setStrokeWidth((i % 6 == 0) ? 2.5f : 1.2f);
-            c.drawLine(cx, cy - R * 0.82f, cx, cy - R * 0.82f + len, p);
-            c.rotate(5f, cx, cy);
-        }
-        c.restore();
+        p.setStrokeWidth(1.2f);
+        p.setColor(Color.argb((int) (130 * inten), 255, 70, 0));
+        c.drawPath(path, p);
 
-        // segmented ring
-        float rot2 = t * 30f * speed;
-        for (int i = 0; i < 6; i++) {
-            arc(c, cx, cy, R * 0.68f, rot2 + i * 60f, 40f, 10f, main);
+        // radial rays
+        path.reset();
+        int NR = 30;
+        for (int i = 0; i < NR; i++) {
+            float ang = (float) (i * 2 * Math.PI / NR + Math.sin(i * 12.9898) * 0.15);
+            float len = R * (0.3f + 0.5f * (float) Math.abs(Math.sin(i * 1.7f + t * 2f))) * (0.8f + 0.4f * beat);
+            float cs = (float) Math.cos(ang);
+            float sn = (float) Math.sin(ang);
+            path.moveTo(cx + cs * R * 0.05f, cy + sn * R * 0.05f);
+            path.lineTo(cx + cs * len, cy + sn * len);
+        }
+        p.setStrokeWidth(1.4f);
+        p.setColor(Color.argb((int) (170 * inten), 255, 190, 70));
+        p.setShadowLayer(8, 0, 0, ORG);
+        c.drawPath(path, p);
+        p.clearShadowLayer();
+
+        // glowing orbit swooshes
+        for (int i = 0; i < 3; i++) {
+            c.save();
+            c.rotate(t * (18f + 12f * i) * (i % 2 == 0 ? 1f : -1f) + i * 60f, cx, cy);
+            c.scale(1f, 0.38f + 0.1f * i, cx, cy);
+            r.set(cx - R * 0.9f, cy - R * 0.9f, cx + R * 0.9f, cy + R * 0.9f);
+            int col = i == 0 ? ORG : i == 1 ? AMB : RED;
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeCap(Paint.Cap.ROUND);
+            p.setStrokeWidth(12f - 3f * i);
+            p.setColor(Color.argb((int) (230 * inten), Color.red(col), Color.green(col), Color.blue(col)));
+            p.setShadowLayer(14, 0, 0, col);
+            c.drawArc(r, t * 50f * (i + 1), 210f, false, p);
+            p.clearShadowLayer();
+            p.setStrokeCap(Paint.Cap.BUTT);
+            c.restore();
         }
 
-        // dashed ring
-        c.save();
-        c.rotate(-t * 20f * speed, cx, cy);
+        // sparks
+        p.setStyle(Paint.Style.FILL);
+        for (int i = 0; i < 70; i++) {
+            float u = fr(i * 0.618034f + t * 0.07f * (0.6f + fr(i * 0.37f)));
+            float ang = (float) (i * 2.39996 + t * 0.4f * (i % 2 == 0 ? 1f : -1f));
+            float rad = R * (0.25f + 0.7f * u);
+            float x = cx + (float) Math.cos(ang) * rad;
+            float y = cy + (float) Math.sin(ang) * rad * 0.9f;
+            int al = (int) (220 * (1f - u) * inten);
+            p.setColor(Color.argb(al, 255, (int) (150 + 80 * fr(i * 0.13f)), 40));
+            c.drawCircle(x, y, 1f + 2.2f * (1f - u) * fr(i * 0.71f + 0.3f), p);
+        }
+
+        // hot core + flare
+        float cr = R * 0.16f * (1f + 0.1f * beat + 0.25f * flash);
+        p.setShader(new RadialGradient(cx, cy, cr * 2f, new int[]{HOT, AMB, Color.TRANSPARENT},
+                new float[]{0f, 0.4f, 1f}, Shader.TileMode.CLAMP));
+        c.drawCircle(cx, cy, cr * 2f, p);
+        p.setShader(null);
+        float fl = R * 0.3f * (0.8f + 0.4f * beat + 0.5f * flash);
         p.setStyle(Paint.Style.STROKE);
         p.setStrokeWidth(2f);
-        p.setColor(Color.argb(170, 25, 227, 255));
-        p.setPathEffect(new DashPathEffect(new float[]{6f, 10f}, 0f));
-        c.drawCircle(cx, cy, R * 0.55f, p);
-        p.setPathEffect(null);
-        c.restore();
-
-        // inner triple arcs
-        float rot3 = -t * 45f * speed;
-        for (int i = 0; i < 3; i++) {
-            arc(c, cx, cy, R * 0.42f, rot3 + i * 120f, 80f, 14f, bright);
-        }
-
-        // core
-        float cr = R * 0.3f * (1f + 0.06f * beat + 0.12f * flash);
-        p.setStyle(Paint.Style.FILL);
-        p.setShader(new RadialGradient(cx, cy, cr, new int[]{Color.WHITE, main, Color.TRANSPARENT},
-                new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
-        c.drawCircle(cx, cy, cr, p);
-        p.setShader(null);
+        p.setColor(Color.argb(230, 255, 240, 200));
+        p.setShadowLayer(10, 0, 0, AMB);
+        c.drawLine(cx - fl, cy, cx + fl, cy, p);
+        c.drawLine(cx, cy - fl, cx, cy + fl, p);
+        c.drawLine(cx - fl * 0.6f, cy - fl * 0.6f, cx + fl * 0.6f, cy + fl * 0.6f, p);
+        c.drawLine(cx - fl * 0.6f, cy + fl * 0.6f, cx + fl * 0.6f, cy - fl * 0.6f, p);
+        p.clearShadowLayer();
 
         postInvalidateOnAnimation();
     }
