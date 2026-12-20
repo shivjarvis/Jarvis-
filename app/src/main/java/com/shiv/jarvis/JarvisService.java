@@ -1,17 +1,13 @@
 package com.shiv.jarvis;
 
-import android.Manifest;
-import android.app.Activity;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.Service;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.content.pm.ServiceInfo;
-import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -19,34 +15,31 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.provider.AlarmClock;
-import android.provider.Settings;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
-import android.view.Gravity;
-import android.view.View;
-import android.widget.Button;
-import android.widget.LinearLayout;
-import android.widget.ScrollView;
-import android.widget.TextView;
+import android.speech.tts.Voice;
 
-import java.io.PrintWriter;
-import java.io.StringWriter;
 import java.net.URLEncoder;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Calendar;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class JarvisService extends Service {
-    static volatile String diag = "v3 ready\n";
+    static volatile String diag = "v4 ready\n";
     static volatile boolean ON = false;
     static volatile boolean TALK = false;
+    static volatile boolean HINDI = true;
 
     static void log(String m) {
         String t = new SimpleDateFormat("HH:mm:ss", Locale.ENGLISH).format(new Date()) + " " + m;
@@ -56,14 +49,40 @@ public class JarvisService extends Service {
         diag = b.toString();
     }
 
-    private static final Pattern WAKE =
-            Pattern.compile("(jarvis|jarvish|jarwis|travis|जार्विस|जारविस|जर्विस)");
+    private static final Pattern WAKE = Pattern.compile(
+            "(jarvis|jarvish|jarwis|travis|जार्विस|जारविस|जर्विस|जार्विश|जारवीस)");
+
+    private static final String[][] KNOWN = {
+            {"whatsapp|what's app|whats app|व्हाट्सएप|व्हाट्सऐप|वाट्सएप|वॉट्सऐप|वॉट्सएप", "com.whatsapp", "WhatsApp"},
+            {"youtube|you tube|यूट्यूब|यू ट्यूब", "com.google.android.youtube", "YouTube"},
+            {"instagram|इंस्टाग्राम", "com.instagram.android", "Instagram"},
+            {"facebook|फेसबुक", "com.facebook.katana", "Facebook"},
+            {"gmail|जीमेल", "com.google.android.gm", "Gmail"},
+            {"chrome|क्रोम", "com.android.chrome", "Chrome"},
+            {"maps|मैप", "com.google.android.apps.maps", "Maps"},
+            {"telegram|टेलीग्राम", "org.telegram.messenger", "Telegram"},
+            {"spotify|स्पॉटिफाई", "com.spotify.music", "Spotify"},
+            {"amazon|अमेज़न|अमेजन", "in.amazon.mShop.android.shopping", "Amazon"},
+            {"flipkart|फ्लिपकार्ट", "com.flipkart.android", "Flipkart"},
+            {"claude|क्लाउड", "com.anthropic.claude", "Claude"},
+            {"chatgpt|चैटजीपीटी", "com.openai.chatgpt", "ChatGPT"},
+    };
+
+    private static final Set<String> OPEN_WORDS = new HashSet<>(Arrays.asList(
+            "open", "launch", "start", "kholo", "khol", "khole", "chalu", "chalao",
+            "ओपन", "खोलो", "खोल", "चालू", "शुरू", "खोलिए", "खोलना"));
+    private static final Set<String> STOP_WORDS = new HashSet<>(Arrays.asList(
+            "karo", "kar", "do", "de", "the", "app", "please", "my", "phone", "in", "on",
+            "करो", "दो", "दीजिए", "ऐप", "एप", "को", "का", "की", "के", "जी"));
 
     private final Handler h = new Handler(Looper.getMainLooper());
     private final Runnable listenTask = this::listen;
     private SpeechRecognizer sr;
     private TextToSpeech tts;
+    private boolean triedDefaultEngine = false;
     private boolean ttsReady = false;
+    private boolean voiceHi = false;
+    private boolean voiceSet = false;
     private boolean speaking = false;
     private boolean listening = false;
     private boolean running = false;
@@ -86,6 +105,7 @@ public class JarvisService extends Service {
     }
 
     private void init() {
+        HINDI = getSharedPreferences("j", MODE_PRIVATE).getBoolean("hindi", true);
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         nm.createNotificationChannel(new NotificationChannel("jarvis", "JARVIS",
                 NotificationManager.IMPORTANCE_LOW));
@@ -101,24 +121,7 @@ public class JarvisService extends Service {
             startForeground(1, n);
         }
 
-        tts = new TextToSpeech(this, st -> {
-            if (st == TextToSpeech.SUCCESS) {
-                tts.setLanguage(new Locale("en", "IN"));
-                pickVoice();
-                tts.setPitch(0.72f);
-                tts.setSpeechRate(0.92f);
-                tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
-                    @Override public void onStart(String id) { }
-                    @Override public void onDone(String id) { speaking = false; TALK = false; h.post(listenTask); }
-                    @Override public void onError(String id) { speaking = false; TALK = false; h.post(listenTask); }
-                });
-                ttsReady = true;
-                log("voice ready");
-                speak("JARVIS online. Say Jarvis, then your command.");
-            } else {
-                log("voice FAILED " + st);
-            }
-        });
+        tts = new TextToSpeech(this, this::onTtsInit, "com.google.android.tts");
 
         boolean avail = SpeechRecognizer.isRecognitionAvailable(this);
         log("speech service available: " + avail);
@@ -136,7 +139,9 @@ public class JarvisService extends Service {
                 @Override
                 public void onError(int e) {
                     listening = false;
-                    log("mic error " + e);
+                    if (e != SpeechRecognizer.ERROR_NO_MATCH && e != SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                        log("mic error " + e);
+                    }
                     long delay = (e == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
                             || e == SpeechRecognizer.ERROR_TOO_MANY_REQUESTS) ? 2000 : 400;
                     if (e == SpeechRecognizer.ERROR_CLIENT) { sr.cancel(); }
@@ -147,10 +152,36 @@ public class JarvisService extends Service {
                 public void onResults(Bundle b) {
                     listening = false;
                     ArrayList<String> r = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-                    if (r != null && !r.isEmpty()) { log("heard: " + r.get(0)); handle(r.get(0)); }
+                    if (r != null && !r.isEmpty()) {
+                        String pick = r.get(0);
+                        for (String x : r) {
+                            if (WAKE.matcher(x.toLowerCase(Locale.ROOT)).find()) { pick = x; break; }
+                        }
+                        log("heard: " + pick);
+                        handle(pick);
+                    }
                     if (running && !speaking) h.postDelayed(listenTask, 400);
                 }
             });
+        }
+    }
+
+    private void onTtsInit(int st) {
+        if (st == TextToSpeech.SUCCESS) {
+            tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                @Override public void onStart(String id) { }
+                @Override public void onDone(String id) { speaking = false; TALK = false; h.post(listenTask); }
+                @Override public void onError(String id) { speaking = false; TALK = false; h.post(listenTask); }
+            });
+            ttsReady = true;
+            log("voice ready");
+            say("JARVIS online. Say Jarvis, then your command.", "जार्विस चालू है। पहले जार्विस बोलिए, फिर अपना काम बताइए।");
+        } else if (!triedDefaultEngine) {
+            triedDefaultEngine = true;
+            log("using default voice engine");
+            tts = new TextToSpeech(this, this::onTtsInit);
+        } else {
+            log("voice FAILED " + st);
         }
     }
 
@@ -177,7 +208,8 @@ public class JarvisService extends Service {
         if (!running || speaking || listening || sr == null) return;
         Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN");
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, HINDI ? "hi-IN" : "en-IN");
+        i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5);
         i.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName());
         listening = true;
         try {
@@ -188,13 +220,31 @@ public class JarvisService extends Service {
         }
     }
 
-    private void pickVoice() {
+    private void applyVoice() {
+        boolean hi = HINDI;
+        if (voiceSet && hi == voiceHi) return;
+        voiceSet = true;
+        voiceHi = hi;
         try {
-            String[] pref = {"en-gb-x-rjs", "en-gb-x-gbd", "en-gb-x-gbb", "en-in-x-end", "en-us-x-iom", "en-us-x-tpd"};
-            java.util.Set<android.speech.tts.Voice> vs = tts.getVoices();
+            int rc = tts.setLanguage(hi ? new Locale("hi", "IN") : new Locale("en", "IN"));
+            log("voice lang " + (hi ? "hi" : "en") + " code " + rc);
+            pickVoice(hi ? "hi" : "en");
+            tts.setPitch(0.8f);
+            tts.setSpeechRate(0.95f);
+        } catch (Throwable t) {
+            log("voice setup failed");
+        }
+    }
+
+    private void pickVoice(String lang) {
+        try {
+            String[] pref = lang.equals("hi")
+                    ? new String[]{"hi-in-x-hid", "hi-in-x-hie"}
+                    : new String[]{"en-in-x-end", "en-in-x-ahp"};
+            Set<Voice> vs = tts.getVoices();
             if (vs == null) return;
             for (String k : pref) {
-                for (android.speech.tts.Voice v : vs) {
+                for (Voice v : vs) {
                     if (v.getName().toLowerCase(Locale.ROOT).contains(k)) {
                         tts.setVoice(v);
                         log("voice: " + v.getName());
@@ -202,16 +252,25 @@ public class JarvisService extends Service {
                     }
                 }
             }
+            for (Voice v : vs) {
+                Locale l = v.getLocale();
+                if (l != null && l.getLanguage().equals(lang) && "IN".equals(l.getCountry())) {
+                    tts.setVoice(v);
+                    log("voice: " + v.getName());
+                    return;
+                }
+            }
         } catch (Throwable t) {
             log("voice pick failed");
         }
     }
 
-    private void speak(String s) {
+    private void say(String en, String hi) {
         if (!ttsReady) return;
+        applyVoice();
         speaking = true;
         TALK = true;
-        tts.speak(s, TextToSpeech.QUEUE_FLUSH, null, "u" + System.nanoTime());
+        tts.speak(HINDI ? hi : en, TextToSpeech.QUEUE_FLUSH, null, "u" + System.nanoTime());
     }
 
     private void handle(String raw) {
@@ -221,7 +280,7 @@ public class JarvisService extends Service {
             String cmd = q.substring(m.end()).replaceFirst("^[ ,.]+", "").trim();
             if (cmd.isEmpty()) {
                 armedAt = System.currentTimeMillis();
-                speak("Yes?");
+                say("Yes?", "जी, बोलिए।");
                 return;
             }
             run(cmd);
@@ -236,7 +295,7 @@ public class JarvisService extends Service {
         try {
             startActivity(i);
         } catch (Exception e) {
-            speak("Sorry, I could not do that.");
+            say("Sorry, I could not do that.", "माफ़ कीजिए, मैं ये नहीं कर पाया।");
         }
     }
 
@@ -248,110 +307,165 @@ public class JarvisService extends Service {
         try { return URLEncoder.encode(s, "UTF-8"); } catch (Exception e) { return s; }
     }
 
+    private String[] known(String q) {
+        for (String[] k : KNOWN) {
+            for (String key : k[0].split("\\|")) {
+                if (q.contains(key)) return k;
+            }
+        }
+        return null;
+    }
+
+    private void playYoutube(String query) {
+        Intent i = new Intent(Intent.ACTION_SEARCH).setPackage("com.google.android.youtube")
+                .putExtra("query", query).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            startActivity(i);
+        } catch (Exception e) {
+            web("https://www.youtube.com/results?search_query=" + enc(query));
+        }
+    }
+
+    private void playOrOpen(String target) {
+        target = target.trim();
+        if (known(target) != null) {
+            openApp(target, false);
+            return;
+        }
+        say("Playing " + target + " on YouTube.", "यूट्यूब पर " + target + " चला रहा हूँ।");
+        playYoutube(target);
+    }
+
     private void run(String q) {
         Matcher m;
-        if (q.matches("(hello|hi|hey|namaste|नमस्ते)( there)?")) {
-            speak("Hello Shiv. All systems online.");
+        if (q.matches("(hello|hi|hey|namaste|नमस्ते|हैलो|हेलो|नमस्कार)( there| जी)?")) {
+            say("Hello Shiv. All systems online.", "नमस्ते शिव। सारे सिस्टम चालू हैं।");
             return;
         }
-        if (q.contains("stop listening") || q.contains("go to sleep")) {
-            speak("Going to sleep. Goodbye.");
-            h.postDelayed(this::stopSelf, 2500);
+        if (q.contains("stop listening") || q.contains("go to sleep") || q.contains("सो जाओ")
+                || q.contains("बंद हो जाओ")) {
+            say("Going to sleep. Goodbye.", "ठीक है, मैं सो रहा हूँ। नमस्ते।");
+            h.postDelayed(this::stopSelf, 3000);
             return;
         }
-        m = Pattern.compile("(\\d+)\\s*(hour|hr|minute|min|second|sec)").matcher(q);
-        if (q.contains("timer") && m.find()) {
+        m = Pattern.compile("(\\d+)\\s*(hour|hr|घंटे|घंटा|minute|min|मिनट|second|sec|सेकंड|सेकेंड)").matcher(q);
+        if ((q.contains("timer") || q.contains("टाइमर")) && m.find()) {
             int n = Integer.parseInt(m.group(1));
             String u = m.group(2);
-            int secs = u.startsWith("h") ? n * 3600 : u.startsWith("m") ? n * 60 : n;
+            int secs = (u.startsWith("h") || u.startsWith("घ")) ? n * 3600
+                    : (u.startsWith("m") || u.startsWith("म")) ? n * 60 : n;
             Intent t = new Intent(AlarmClock.ACTION_SET_TIMER)
                     .putExtra(AlarmClock.EXTRA_LENGTH, secs)
                     .putExtra(AlarmClock.EXTRA_SKIP_UI, true);
-            speak("Timer set for " + n + " " + u + ".");
+            say("Timer set for " + n + " " + u + ".", "टाइमर " + n + " " + u + " का लगा दिया।");
             launch(t);
             return;
         }
-        if (q.contains("alarm")) {
-            m = Pattern.compile("(\\d{1,2})(?:[: ](\\d{2}))?\\s*(a\\.?m\\.?|p\\.?m\\.?)?")
-                    .matcher(q.substring(q.indexOf("alarm")));
+        if (q.contains("alarm") || q.contains("अलार्म")) {
+            m = Pattern.compile("(\\d{1,2})(?:[: ](\\d{2}))?").matcher(q);
             if (m.find()) {
                 int hr = Integer.parseInt(m.group(1));
                 int mn = m.group(2) == null ? 0 : Integer.parseInt(m.group(2));
-                String ap = m.group(3);
-                if (ap != null) {
-                    if (ap.startsWith("p") && hr < 12) hr += 12;
-                    if (ap.startsWith("a") && hr == 12) hr = 0;
-                }
+                boolean pm = Pattern.compile("\\b(pm|p\\.m\\.)(?!\\w)").matcher(q).find()
+                        || q.contains("शाम") || q.contains("रात") || q.contains("दोपहर");
+                boolean am = Pattern.compile("\\b(am|a\\.m\\.)(?!\\w)").matcher(q).find()
+                        || q.contains("सुबह");
+                if (pm && hr < 12) hr += 12;
+                if (am && hr == 12) hr = 0;
                 if (hr <= 23 && mn <= 59) {
                     Intent a = new Intent(AlarmClock.ACTION_SET_ALARM)
                             .putExtra(AlarmClock.EXTRA_HOUR, hr)
                             .putExtra(AlarmClock.EXTRA_MINUTES, mn)
                             .putExtra(AlarmClock.EXTRA_SKIP_UI, true);
-                    speak(String.format(Locale.ENGLISH, "Alarm set for %d:%02d.", hr, mn));
+                    String tm = String.format(Locale.ENGLISH, "%d:%02d", hr, mn);
+                    say("Alarm set for " + tm + ".", tm + " का अलार्म लगा दिया।");
                     launch(a);
                     return;
                 }
             }
-            speak("Please tell me the alarm time, like alarm 7 30 AM.");
+            say("Please tell me the alarm time, like alarm 7 30 AM.", "कृपया अलार्म का समय बताइए, जैसे सुबह 7 बजे।");
             return;
         }
-        m = Pattern.compile("call\\s+(\\+?[\\d ]{6,})").matcher(q);
-        if (m.find()) {
+        m = Pattern.compile("(\\+?\\d[\\d ]{5,}\\d)").matcher(q);
+        if ((q.contains("call") || q.contains("कॉल") || q.contains("फोन") || q.contains("फ़ोन")
+                || q.contains("dial")) && m.find()) {
             String num = m.group(1).replace(" ", "");
-            speak("Calling " + num + ".");
+            say("Calling " + num + ".", num + " पर कॉल कर रहा हूँ।");
             launch(new Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + num)));
             return;
         }
-        m = Pattern.compile("^(play|चलाओ|बजाओ)\\s+(.+?)(\\s+on youtube)?$").matcher(q);
+        m = Pattern.compile("^(?:play|चलाओ|बजाओ)\\s+(.+?)(?:\\s+on youtube|\\s+यूट्यूब पर)?$").matcher(q);
         if (m.find()) {
-            speak("Playing " + m.group(2) + " on YouTube.");
-            web("https://www.youtube.com/results?search_query=" + enc(m.group(2)));
+            playOrOpen(m.group(1));
+            return;
+        }
+        m = Pattern.compile("^(.+?)\\s+(?:चलाओ|बजाओ|चला दो|बजा दो|सुनाओ|चलाइए)$").matcher(q);
+        if (m.find()) {
+            playOrOpen(m.group(1));
             return;
         }
         m = Pattern.compile("(weather|मौसम)(.*)").matcher(q);
         if (m.find()) {
-            speak("Checking the weather.");
+            say("Checking the weather.", "मौसम देख रहा हूँ।");
             web("https://www.google.com/search?q=" + enc("weather " + m.group(2)));
             return;
         }
-        m = Pattern.compile("^(search|google|सर्च|खोजो)( for)?\\s+(.+)").matcher(q);
+        m = Pattern.compile("^(?:search|google|सर्च|खोजो|ढूंढो|गूगल)(?: for)?\\s+(.+)").matcher(q);
         if (m.find()) {
-            speak("Searching for " + m.group(3) + ".");
-            web("https://www.google.com/search?q=" + enc(m.group(3)));
+            say("Searching for " + m.group(1) + ".", m.group(1) + " खोज रहा हूँ।");
+            web("https://www.google.com/search?q=" + enc(m.group(1)));
             return;
         }
-        if (q.matches(".*\\b(open|launch|start|kholo|khol|khole|chalu|chalao|ओपन|खोलो|खोल)\\b.*")) {
-            String nm = q.replaceAll("\\b(open|launch|start|kholo|khol|khole|chalu|chalao|karo|kar|do|de|the|app|please|my|phone|in|on|ओपन|खोलो|खोल|करो|दो)\\b", " ")
-                    .replaceAll("\\s+", " ").trim();
-            if (!nm.isEmpty()) {
-                openApp(nm, false);
-                return;
-            }
+
+        String[] toks = q.replaceAll("[,.!?।]", " ").trim().split("\\s+");
+        boolean hasOpen = false;
+        StringBuilder sb = new StringBuilder();
+        for (String w : toks) {
+            if (OPEN_WORDS.contains(w)) { hasOpen = true; continue; }
+            if (STOP_WORDS.contains(w)) continue;
+            sb.append(w).append(' ');
         }
-        if (q.contains("time") || q.contains("समय") || q.contains("टाइम") || q.contains("कितने बजे")) {
-            speak("It is " + new SimpleDateFormat("h:mm a", Locale.ENGLISH).format(new Date()) + ".");
+        String nm = sb.toString().trim();
+        if (hasOpen && !nm.isEmpty()) {
+            openApp(nm, false);
+            return;
+        }
+        if (known(q) != null && toks.length <= 3) {
+            openApp(q, false);
+            return;
+        }
+
+        if (q.contains("time") || q.contains("समय") || q.contains("टाइम") || q.contains("कितने बजे")
+                || q.contains("बजा है")) {
+            Calendar cal = Calendar.getInstance();
+            int hh = cal.get(Calendar.HOUR);
+            if (hh == 0) hh = 12;
+            int mm = cal.get(Calendar.MINUTE);
+            say("It is " + new SimpleDateFormat("h:mm a", Locale.ENGLISH).format(new Date()) + ".",
+                    "अभी " + hh + " बजकर " + mm + " मिनट हुए हैं।");
             return;
         }
         if (q.contains("date") || q.contains("today") || q.contains("तारीख") || q.contains("आज")) {
-            speak("Today is " + new SimpleDateFormat("EEEE, d MMMM yyyy", Locale.ENGLISH).format(new Date()) + ".");
+            say("Today is " + new SimpleDateFormat("EEEE, d MMMM yyyy", Locale.ENGLISH).format(new Date()) + ".",
+                    "आज " + new SimpleDateFormat("EEEE, d MMMM yyyy", new Locale("hi", "IN")).format(new Date()) + " है।");
             return;
         }
         if (openApp(q, true)) return;
-        speak("Searching for " + q + ".");
+        say("Searching for " + q + ".", q + " खोज रहा हूँ।");
         web("https://www.google.com/search?q=" + enc(q));
     }
 
-    private String alias(String n) {
-        if (n.contains("व्हाट्सएप") || n.contains("वाट्सएप")) return "whatsapp";
-        if (n.contains("यूट्यूब")) return "youtube";
-        if (n.contains("इंस्टाग्राम")) return "instagram";
-        if (n.contains("फेसबुक")) return "facebook";
-        if (n.contains("कैमरा")) return "camera";
-        return n;
+    private boolean launchPkg(String pkg, String label) {
+        Intent li = getPackageManager().getLaunchIntentForPackage(pkg);
+        if (li == null) return false;
+        say("Opening " + label + ".", label + " खोल रहा हूँ।");
+        launch(li);
+        return true;
     }
 
     private boolean openApp(String name, boolean quiet) {
-        name = alias(name);
+        String[] k = known(name);
+        if (k != null && launchPkg(k[1], k[2])) return true;
         PackageManager pm = getPackageManager();
         Intent main = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
         List<ResolveInfo> apps = pm.queryIntentActivities(main, 0);
@@ -366,12 +480,14 @@ public class JarvisService extends Service {
         if (best != null) {
             Intent li = pm.getLaunchIntentForPackage(best);
             if (li != null) {
-                speak("Opening " + name + ".");
+                say("Opening " + name + ".", name + " खोल रहा हूँ।");
                 launch(li);
                 return true;
             }
         }
-        if (!quiet) speak("I could not find an app called " + name + ".");
+        if (!quiet) {
+            say("I could not find an app called " + name + ".", name + " नाम का ऐप मुझे नहीं मिला।");
+        }
         return false;
     }
 }
