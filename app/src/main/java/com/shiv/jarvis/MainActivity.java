@@ -41,6 +41,14 @@ import java.util.regex.Pattern;
 
 public class MainActivity extends Activity {
     private TextView status;
+    private TextView diagView;
+    private final Handler uiH = new Handler(Looper.getMainLooper());
+    private final Runnable tick = new Runnable() {
+        @Override public void run() {
+            diagView.setText(JarvisService.diag);
+            uiH.postDelayed(this, 1000);
+        }
+    };
 
     private Button makeButton(String text, View.OnClickListener l) {
         Button b = new Button(this);
@@ -88,7 +96,25 @@ public class MainActivity extends Activity {
         root.addView(makeButton("ALLOW: no battery limit", v ->
                 startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))));
 
+        diagView = new TextView(this);
+        diagView.setTextSize(12);
+        diagView.setTextColor(Color.parseColor("#7FB8C8"));
+        diagView.setPadding(0, 36, 0, 0);
+        root.addView(diagView);
+
         setContentView(root);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        uiH.post(tick);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        uiH.removeCallbacks(tick);
     }
 
     private void startJarvis() {
@@ -97,8 +123,13 @@ public class MainActivity extends Activity {
                     "android.permission.POST_NOTIFICATIONS"}, 1);
             return;
         }
-        startForegroundService(new Intent(this, JarvisService.class));
-        status.setText("JARVIS is ON.\nSay: Jarvis, open YouTube\nYou can leave this app now.");
+        status.setText("Starting JARVIS...");
+        try {
+            startForegroundService(new Intent(this, JarvisService.class));
+            status.setText("JARVIS is ON.\nSay: Jarvis, open YouTube\nYou can leave this app now.");
+        } catch (Throwable t) {
+            status.setText("START ERROR: " + t);
+        }
     }
 
     @Override
@@ -113,6 +144,16 @@ public class MainActivity extends Activity {
 }
 
 class JarvisService extends Service {
+    static volatile String diag = "";
+
+    static void log(String m) {
+        String t = new SimpleDateFormat("HH:mm:ss", Locale.ENGLISH).format(new Date()) + " " + m;
+        String[] a = (t + "\n" + diag).split("\n");
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < Math.min(a.length, 10); i++) b.append(a[i]).append("\n");
+        diag = b.toString();
+    }
+
     private static final Pattern WAKE =
             Pattern.compile("(jarvis|jarvish|jarwis|travis|जार्विस|जारविस|जर्विस)");
 
@@ -134,6 +175,15 @@ class JarvisService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        log("service created");
+        try {
+            init();
+        } catch (Throwable t) {
+            log("CRASH: " + t);
+        }
+    }
+
+    private void init() {
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         nm.createNotificationChannel(new NotificationChannel("jarvis", "JARVIS",
                 NotificationManager.IMPORTANCE_LOW));
@@ -158,11 +208,16 @@ class JarvisService extends Service {
                     @Override public void onError(String id) { speaking = false; h.post(listenTask); }
                 });
                 ttsReady = true;
+                log("voice ready");
                 speak("JARVIS online. Say Jarvis, then your command.");
+            } else {
+                log("voice FAILED " + st);
             }
         });
 
-        if (SpeechRecognizer.isRecognitionAvailable(this)) {
+        boolean avail = SpeechRecognizer.isRecognitionAvailable(this);
+        log("speech service available: " + avail);
+        if (avail) {
             sr = SpeechRecognizer.createSpeechRecognizer(this);
             sr.setRecognitionListener(new RecognitionListener() {
                 @Override public void onReadyForSpeech(Bundle p) { }
@@ -176,6 +231,7 @@ class JarvisService extends Service {
                 @Override
                 public void onError(int e) {
                     listening = false;
+                    log("mic error " + e);
                     long delay = (e == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
                             || e == SpeechRecognizer.ERROR_TOO_MANY_REQUESTS) ? 2000 : 400;
                     if (e == SpeechRecognizer.ERROR_CLIENT) { sr.cancel(); }
@@ -186,7 +242,7 @@ class JarvisService extends Service {
                 public void onResults(Bundle b) {
                     listening = false;
                     ArrayList<String> r = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-                    if (r != null && !r.isEmpty()) handle(r.get(0));
+                    if (r != null && !r.isEmpty()) { log("heard: " + r.get(0)); handle(r.get(0)); }
                     if (running && !speaking) h.postDelayed(listenTask, 400);
                 }
             });
@@ -196,6 +252,7 @@ class JarvisService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         running = true;
+        log("started");
         h.postDelayed(listenTask, 2500);
         return START_STICKY;
     }
