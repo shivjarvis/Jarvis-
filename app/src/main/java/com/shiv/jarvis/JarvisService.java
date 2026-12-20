@@ -44,7 +44,9 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class JarvisService extends Service {
-    static volatile String diag = "v2 ready\n";
+    static volatile String diag = "v3 ready\n";
+    static volatile boolean ON = false;
+    static volatile boolean TALK = false;
 
     static void log(String m) {
         String t = new SimpleDateFormat("HH:mm:ss", Locale.ENGLISH).format(new Date()) + " " + m;
@@ -102,10 +104,13 @@ public class JarvisService extends Service {
         tts = new TextToSpeech(this, st -> {
             if (st == TextToSpeech.SUCCESS) {
                 tts.setLanguage(new Locale("en", "IN"));
+                pickVoice();
+                tts.setPitch(0.72f);
+                tts.setSpeechRate(0.92f);
                 tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                     @Override public void onStart(String id) { }
-                    @Override public void onDone(String id) { speaking = false; h.post(listenTask); }
-                    @Override public void onError(String id) { speaking = false; h.post(listenTask); }
+                    @Override public void onDone(String id) { speaking = false; TALK = false; h.post(listenTask); }
+                    @Override public void onError(String id) { speaking = false; TALK = false; h.post(listenTask); }
                 });
                 ttsReady = true;
                 log("voice ready");
@@ -152,6 +157,7 @@ public class JarvisService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         running = true;
+        ON = true;
         log("started");
         h.postDelayed(listenTask, 2500);
         return START_STICKY;
@@ -160,6 +166,7 @@ public class JarvisService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        ON = false;
         h.removeCallbacksAndMessages(null);
         if (sr != null) { sr.destroy(); }
         if (tts != null) { tts.stop(); tts.shutdown(); }
@@ -181,9 +188,29 @@ public class JarvisService extends Service {
         }
     }
 
+    private void pickVoice() {
+        try {
+            String[] pref = {"en-gb-x-rjs", "en-gb-x-gbd", "en-gb-x-gbb", "en-in-x-end", "en-us-x-iom", "en-us-x-tpd"};
+            java.util.Set<android.speech.tts.Voice> vs = tts.getVoices();
+            if (vs == null) return;
+            for (String k : pref) {
+                for (android.speech.tts.Voice v : vs) {
+                    if (v.getName().toLowerCase(Locale.ROOT).contains(k)) {
+                        tts.setVoice(v);
+                        log("voice: " + v.getName());
+                        return;
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            log("voice pick failed");
+        }
+    }
+
     private void speak(String s) {
         if (!ttsReady) return;
         speaking = true;
+        TALK = true;
         tts.speak(s, TextToSpeech.QUEUE_FLUSH, null, "u" + System.nanoTime());
     }
 
@@ -293,10 +320,13 @@ public class JarvisService extends Service {
             web("https://www.google.com/search?q=" + enc(m.group(3)));
             return;
         }
-        m = Pattern.compile("^(open|launch|खोलो|खोल|ओपन)\\s+(.+)").matcher(q);
-        if (m.find()) {
-            openApp(m.group(2).replaceAll("\\b(the|app|please)\\b", "").trim());
-            return;
+        if (q.matches(".*\\b(open|launch|start|kholo|khol|khole|chalu|chalao|ओपन|खोलो|खोल)\\b.*")) {
+            String nm = q.replaceAll("\\b(open|launch|start|kholo|khol|khole|chalu|chalao|karo|kar|do|de|the|app|please|my|phone|in|on|ओपन|खोलो|खोल|करो|दो)\\b", " ")
+                    .replaceAll("\\s+", " ").trim();
+            if (!nm.isEmpty()) {
+                openApp(nm, false);
+                return;
+            }
         }
         if (q.contains("time") || q.contains("समय") || q.contains("टाइम") || q.contains("कितने बजे")) {
             speak("It is " + new SimpleDateFormat("h:mm a", Locale.ENGLISH).format(new Date()) + ".");
@@ -306,6 +336,7 @@ public class JarvisService extends Service {
             speak("Today is " + new SimpleDateFormat("EEEE, d MMMM yyyy", Locale.ENGLISH).format(new Date()) + ".");
             return;
         }
+        if (openApp(q, true)) return;
         speak("Searching for " + q + ".");
         web("https://www.google.com/search?q=" + enc(q));
     }
@@ -319,7 +350,7 @@ public class JarvisService extends Service {
         return n;
     }
 
-    private void openApp(String name) {
+    private boolean openApp(String name, boolean quiet) {
         name = alias(name);
         PackageManager pm = getPackageManager();
         Intent main = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
@@ -337,9 +368,10 @@ public class JarvisService extends Service {
             if (li != null) {
                 speak("Opening " + name + ".");
                 launch(li);
-                return;
+                return true;
             }
         }
-        speak("I could not find an app called " + name + ".");
+        if (!quiet) speak("I could not find an app called " + name + ".");
+        return false;
     }
 }
