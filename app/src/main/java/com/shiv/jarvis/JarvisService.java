@@ -45,7 +45,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class JarvisService extends Service {
-    static volatile String diag = "v7 ready\n";
+    static volatile String diag = "v8 ready\n";
     static volatile boolean ON = false;
     static volatile boolean TALK = false;
     static volatile boolean HINDI = true;
@@ -201,7 +201,7 @@ public class JarvisService extends Service {
             });
             ttsReady = true;
             log("voice ready");
-            say("JARVIS online. Say Jarvis, then your command.", "जार्विस चालू है। पहले जार्विस बोलिए, फिर अपना काम बताइए।");
+            say("JARVIS online. Say Jarvis, then your command.", "Jarvis online hu. Pehle Jarvis bolo, phir apna kaam batao.");
         } else if (!triedDefaultEngine) {
             triedDefaultEngine = true;
             log("using default voice engine");
@@ -234,7 +234,7 @@ public class JarvisService extends Service {
         if (!running || speaking || listening || sr == null) return;
         Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, HINDI ? "hi-IN" : "en-IN");
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN");
         i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5);
         i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 900L);
         i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 700L);
@@ -250,35 +250,24 @@ public class JarvisService extends Service {
     }
 
     private void applyVoice() {
-        String key = (HINDI ? "hi" : "en") + FRIDAY;
+        String key = "en" + FRIDAY;
         if (key.equals(voiceKey)) return;
         voiceKey = key;
         try {
-            boolean hi = HINDI;
-            int rc = tts.setLanguage(hi ? new Locale("hi", "IN")
-                    : (FRIDAY ? new Locale("en", "IE") : new Locale("en", "IN")));
-            if (!hi && FRIDAY && rc < 0) {
-                rc = tts.setLanguage(new Locale("en", "GB"));
-            }
-            log("voice lang " + (hi ? "hi" : "en") + " code " + rc);
-            pickVoice(hi ? "hi" : "en");
-            tts.setPitch(FRIDAY ? 1.1f : 0.8f);
-            tts.setSpeechRate(FRIDAY ? 1.03f : 0.95f);
+            int rc = tts.setLanguage(new Locale("en", "IN"));
+            log("voice lang en-IN code " + rc);
+            pickVoice();
+            tts.setPitch(FRIDAY ? 1.08f : 0.8f);
+            tts.setSpeechRate(FRIDAY ? 1.05f : 0.95f);
         } catch (Throwable t) {
             log("voice setup failed");
         }
     }
 
-    private void pickVoice(String lang) {
+    private void pickVoice() {
         try {
-            String[] pref;
-            if (lang.equals("hi")) {
-                pref = FRIDAY ? new String[]{"hi-in-x-hia", "hi-in-x-hic"}
-                        : new String[]{"hi-in-x-hid", "hi-in-x-hie"};
-            } else {
-                pref = FRIDAY ? new String[]{"en-ie-x-", "en-gb-x-gba", "en-gb-x-gbc", "en-gb-x-gbg"}
-                        : new String[]{"en-in-x-end", "en-in-x-ahp"};
-            }
+            String[] pref = FRIDAY ? new String[]{"en-in-x-ena", "en-in-x-ene"}
+                    : new String[]{"en-in-x-end"};
             Set<Voice> vs = tts.getVoices();
             if (vs == null) return;
             for (String k : pref) {
@@ -292,7 +281,7 @@ public class JarvisService extends Service {
             }
             for (Voice v : vs) {
                 Locale l = v.getLocale();
-                if (l != null && l.getLanguage().equals(lang) && "IN".equals(l.getCountry())) {
+                if (l != null && l.getLanguage().equals("en") && "IN".equals(l.getCountry())) {
                     tts.setVoice(v);
                     log("voice: " + v.getName());
                     return;
@@ -308,7 +297,7 @@ public class JarvisService extends Service {
         applyVoice();
         speaking = true;
         TALK = true;
-        tts.speak(HINDI ? hi : en, TextToSpeech.QUEUE_FLUSH, null, "u" + System.nanoTime());
+        tts.speak(hi, TextToSpeech.QUEUE_FLUSH, null, "u" + System.nanoTime());
     }
 
     private void handle(String raw) {
@@ -318,7 +307,7 @@ public class JarvisService extends Service {
             String cmd = q.substring(m.end()).replaceFirst("^[ ,.]+", "").trim();
             if (cmd.isEmpty()) {
                 armedAt = System.currentTimeMillis();
-                say("Yes?", "जी, बोलिए।");
+                say("Yes?", "Haan bolo.");
                 return;
             }
             run(cmd);
@@ -333,7 +322,7 @@ public class JarvisService extends Service {
         try {
             startActivity(i);
         } catch (Exception e) {
-            say("Sorry, I could not do that.", "माफ़ कीजिए, मैं ये नहीं कर पाया।");
+            say("Sorry, I could not do that.", "Sorry yaar, ye mujhse nahi hua.");
         }
     }
 
@@ -370,7 +359,7 @@ public class JarvisService extends Service {
             openApp(target, false);
             return;
         }
-        say("Playing " + target + " on YouTube.", "यूट्यूब पर " + target + " चला रहा हूँ।");
+        say("Playing " + target + " on YouTube.", "YouTube par " + target + " laga raha hu.");
         playYoutube(target);
     }
 
@@ -381,12 +370,12 @@ public class JarvisService extends Service {
     private void run(String q, boolean allowAi) {
         Matcher m;
         if (q.matches("(hello|hi|hey|namaste|नमस्ते|हैलो|हेलो|नमस्कार)( there| जी)?")) {
-            say("Hello Shiv. All systems online.", "नमस्ते शिव। सारे सिस्टम चालू हैं।");
+            say("Hello Shiv. All systems online.", "Namaste Shiv. Sab systems chalu hain.");
             return;
         }
         if (q.contains("stop listening") || q.contains("go to sleep") || q.contains("सो जाओ")
                 || q.contains("बंद हो जाओ")) {
-            say("Going to sleep. Goodbye.", "ठीक है, मैं सो रहा हूँ। नमस्ते।");
+            say("Going to sleep. Goodbye.", "Theek hai, main so raha hu. Bye.");
             h.postDelayed(this::stopSelf, 3000);
             return;
         }
@@ -399,7 +388,7 @@ public class JarvisService extends Service {
             Intent t = new Intent(AlarmClock.ACTION_SET_TIMER)
                     .putExtra(AlarmClock.EXTRA_LENGTH, secs)
                     .putExtra(AlarmClock.EXTRA_SKIP_UI, true);
-            say("Timer set for " + n + " " + u + ".", "टाइमर " + n + " " + u + " का लगा दिया।");
+            say("Timer set for " + n + " " + u + ".", "Timer " + n + " " + ((u.startsWith("h") || u.startsWith("घ")) ? "ghante" : (u.startsWith("m") || u.startsWith("म")) ? "minute" : "second") + " ka laga diya.");
             launch(t);
             return;
         }
@@ -420,19 +409,19 @@ public class JarvisService extends Service {
                             .putExtra(AlarmClock.EXTRA_MINUTES, mn)
                             .putExtra(AlarmClock.EXTRA_SKIP_UI, true);
                     String tm = String.format(Locale.ENGLISH, "%d:%02d", hr, mn);
-                    say("Alarm set for " + tm + ".", tm + " का अलार्म लगा दिया।");
+                    say("Alarm set for " + tm + ".", "Alarm " + tm + " ka laga diya.");
                     launch(a);
                     return;
                 }
             }
-            say("Please tell me the alarm time, like alarm 7 30 AM.", "कृपया अलार्म का समय बताइए, जैसे सुबह 7 बजे।");
+            say("Please tell me the alarm time, like alarm 7 30 AM.", "Alarm ka time batao, jaise subah 7 baje.");
             return;
         }
         m = Pattern.compile("(\\+?\\d[\\d ]{5,}\\d)").matcher(q);
         if ((q.contains("call") || q.contains("कॉल") || q.contains("फोन") || q.contains("फ़ोन")
                 || q.contains("dial")) && m.find()) {
             String num = m.group(1).replace(" ", "");
-            say("Calling " + num + ".", num + " पर कॉल कर रहा हूँ।");
+            say("Calling " + num + ".", "Call laga raha hu.");
             launch(new Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + num)));
             return;
         }
@@ -448,13 +437,13 @@ public class JarvisService extends Service {
         }
         m = Pattern.compile("(weather|मौसम)(.*)").matcher(q);
         if (m.find()) {
-            say("Checking the weather.", "मौसम देख रहा हूँ।");
+            say("Checking the weather.", "Mausam dekh raha hu.");
             web("https://www.google.com/search?q=" + enc("weather " + m.group(2)));
             return;
         }
         m = Pattern.compile("^(?:search|google|सर्च|खोजो|ढूंढो|गूगल)(?: for)?\\s+(.+)").matcher(q);
         if (m.find()) {
-            say("Searching for " + m.group(1) + ".", m.group(1) + " खोज रहा हूँ।");
+            say("Searching for " + m.group(1) + ".", "Google par search kar raha hu.");
             web("https://www.google.com/search?q=" + enc(m.group(1)));
             return;
         }
@@ -474,7 +463,7 @@ public class JarvisService extends Service {
         }
         if (hasOpen && nm.isEmpty()) {
             armedAt = System.currentTimeMillis();
-            say("Which app should I open?", "कौन सा ऐप खोलूँ?");
+            say("Which app should I open?", "Kaun sa app kholu?");
             return;
         }
         if (known(q) != null && toks.length <= 3) {
@@ -489,12 +478,12 @@ public class JarvisService extends Service {
             if (hh == 0) hh = 12;
             int mm = cal.get(Calendar.MINUTE);
             say("It is " + new SimpleDateFormat("h:mm a", Locale.ENGLISH).format(new Date()) + ".",
-                    "अभी " + hh + " बजकर " + mm + " मिनट हुए हैं।");
+                    "Abhi " + hh + " bajkar " + mm + " minute hue hain.");
             return;
         }
         if (q.contains("date") || q.contains("today") || q.contains("तारीख") || q.contains("आज")) {
             say("Today is " + new SimpleDateFormat("EEEE, d MMMM yyyy", Locale.ENGLISH).format(new Date()) + ".",
-                    "आज " + new SimpleDateFormat("EEEE, d MMMM yyyy", new Locale("hi", "IN")).format(new Date()) + " है।");
+                    "Aaj " + new SimpleDateFormat("EEEE, d MMMM yyyy", Locale.ENGLISH).format(new Date()) + " hai.");
             return;
         }
         if (allowAi && hasKey()) {
@@ -502,7 +491,7 @@ public class JarvisService extends Service {
             return;
         }
         if (openApp(q, true)) return;
-        say("Searching for " + q + ".", q + " खोज रहा हूँ।");
+        say("Searching for " + q + ".", "Google par search kar raha hu.");
         web("https://www.google.com/search?q=" + enc(q));
     }
 
@@ -511,12 +500,12 @@ public class JarvisService extends Service {
     }
 
     private String systemPrompt() {
-        String lang = HINDI ? "simple spoken Hindi written in Devanagari script (English technical words are fine)"
-                : "Indian English";
         String today = new SimpleDateFormat("EEEE, d MMMM yyyy", Locale.ENGLISH).format(new Date());
-        return "You are JARVIS, Tony Stark's witty and calm AI butler, now living as a voice assistant on the phone of your user Shiv. "
-                + "Always reply in " + lang + ". Your reply is spoken aloud, so keep it short (one to three sentences), natural, "
-                + "with no markdown, no lists and no emojis. If you do not know something current, say so honestly in a few words. "
+        return "You are JARVIS, a smart and warm AI assistant living on the phone of your user Shiv. "
+                + "Talk to Shiv exactly like a close Indian friend: casual Hinglish, meaning Hindi written in English (Roman) letters mixed with English words, "
+                + "for example 'Haan bhai, ye aise hota hai'. NEVER use Devanagari script. "
+                + "Your reply is spoken aloud, so keep it short (one to three sentences), natural, with no markdown, no lists and no emojis. "
+                + "If you do not know something current, say so honestly in a few words. "
                 + "If Shiv asks you to do something on the phone, answer with exactly one line and nothing else, using one of these formats: "
                 + "ACTION:OPEN|app name, ACTION:PLAY|song or video to play on YouTube, ACTION:SEARCH|web search query, "
                 + "ACTION:CALL|phone number digits, ACTION:ALARM|HH:MM in 24 hour time, ACTION:TIMER|seconds. "
@@ -613,7 +602,7 @@ public class JarvisService extends Service {
     private void onAiReply(String q, String reply) {
         if (reply == null || reply.isEmpty()) {
             say("I could not reach my AI brain. Searching the web instead.",
-                    "मैं अपने AI दिमाग तक नहीं पहुँच पाया। गूगल पर खोज रहा हूँ।");
+                    "AI dimaag tak pahunch nahi paya, isliye Google par search kar raha hu.");
             web("https://www.google.com/search?q=" + enc(q));
             return;
         }
@@ -630,7 +619,7 @@ public class JarvisService extends Service {
             else if (type.equals("CALL")) run("call " + arg, false);
             else if (type.equals("ALARM")) run("alarm " + arg, false);
             else if (type.equals("TIMER")) run("timer " + arg + " seconds", false);
-            else say("Sorry, I did not understand that.", "माफ़ कीजिए, मैं समझ नहीं पाया।");
+            else say("Sorry, I did not understand that.", "Sorry, samajh nahi aaya.");
             return;
         }
         String clean = reply.replaceAll("[*#_`]", "").trim();
@@ -643,7 +632,7 @@ public class JarvisService extends Service {
     private boolean launchPkg(String pkg, String label) {
         Intent li = getPackageManager().getLaunchIntentForPackage(pkg);
         if (li == null) return false;
-        say("Opening " + label + ".", label + " खोल रहा हूँ।");
+        say("Opening " + label + ".", label + " khol raha hu.");
         launch(li);
         return true;
     }
@@ -665,13 +654,13 @@ public class JarvisService extends Service {
         if (best != null) {
             Intent li = pm.getLaunchIntentForPackage(best);
             if (li != null) {
-                say("Opening " + name + ".", name + " खोल रहा हूँ।");
+                say("Opening " + name + ".", "App khol raha hu.");
                 launch(li);
                 return true;
             }
         }
         if (!quiet) {
-            say("I could not find an app called " + name + ".", name + " नाम का ऐप मुझे नहीं मिला।");
+            say("I could not find an app called " + name + ".", "Mujhe is naam ka app nahi mila.");
         }
         return false;
     }
