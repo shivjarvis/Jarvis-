@@ -45,12 +45,14 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class JarvisService extends Service {
-    static volatile String diag = "v8 ready\n";
+    static volatile String diag = "v9 ready\n";
     static volatile boolean ON = false;
     static volatile boolean TALK = false;
     static volatile boolean HINDI = true;
     static volatile boolean FRIDAY = true;
-    static volatile int RANGE = 1;
+    static volatile int RANGE = 0;
+    static volatile boolean LISTEN_EN = false;
+    static volatile String live = "";
 
     static void log(String m) {
         String t = new SimpleDateFormat("HH:mm:ss", Locale.ENGLISH).format(new Date()) + " " + m;
@@ -61,7 +63,7 @@ public class JarvisService extends Service {
     }
 
     private static final Pattern WAKE = Pattern.compile(
-            "(jarvis|jarvish|jarwis|travis|जार्विस|जारविस|जर्विस|जार्विश|जारवीस)");
+            "(j[aeo]+r+[vw]+[a-z]{0,2}s?|jarvis|harvis|garvis|travis|harvey|ज़?ा?र्?व[िी]?[सशज]़?|जार्विस|जारविस)");
 
     private static final String[][] KNOWN = {
             {"whatsapp|what's app|whats app|व्हाट्सएप|व्हाट्सऐप|वाट्सएप|वॉट्सऐप|वॉट्सएप", "com.whatsapp", "WhatsApp"},
@@ -121,7 +123,8 @@ public class JarvisService extends Service {
     private void init() {
         HINDI = getSharedPreferences("j", MODE_PRIVATE).getBoolean("hindi", true);
         FRIDAY = getSharedPreferences("j", MODE_PRIVATE).getBoolean("friday", true);
-        RANGE = getSharedPreferences("j", MODE_PRIVATE).getInt("range", 1);
+        RANGE = getSharedPreferences("j", MODE_PRIVATE).getInt("range2", 0);
+        LISTEN_EN = getSharedPreferences("j", MODE_PRIVATE).getBoolean("listenEn", false);
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         nm.createNotificationChannel(new NotificationChannel("jarvis", "JARVIS",
                 NotificationManager.IMPORTANCE_LOW));
@@ -144,12 +147,16 @@ public class JarvisService extends Service {
         if (avail) {
             sr = SpeechRecognizer.createSpeechRecognizer(this);
             sr.setRecognitionListener(new RecognitionListener() {
-                @Override public void onReadyForSpeech(Bundle p) { }
+                @Override public void onReadyForSpeech(Bundle p) { live = ""; }
                 @Override public void onBeginningOfSpeech() { }
                 @Override public void onRmsChanged(float v) { if (v > peak) peak = v; }
                 @Override public void onBufferReceived(byte[] b) { }
                 @Override public void onEndOfSpeech() { }
-                @Override public void onPartialResults(Bundle b) { }
+                @Override
+                public void onPartialResults(Bundle b) {
+                    ArrayList<String> pr = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                    if (pr != null && !pr.isEmpty()) live = pr.get(0);
+                }
                 @Override public void onEvent(int t, Bundle b) { }
 
                 @Override
@@ -234,10 +241,11 @@ public class JarvisService extends Service {
         if (!running || speaking || listening || sr == null) return;
         Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN");
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, LISTEN_EN ? "en-IN" : "hi-IN");
+        i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
         i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5);
-        i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 900L);
-        i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 700L);
+        i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L);
+        i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L);
         i.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName());
         listening = true;
         peak = -100f;
