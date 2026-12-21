@@ -21,9 +21,11 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -62,7 +64,8 @@ public class MainActivity extends Activity {
             stateView.setTextColor(JarvisService.ON ? CY : GOLD);
             String c = lastCrash.isEmpty() ? "" : "LAST CRASH:\n"
                     + lastCrash.substring(0, Math.min(900, lastCrash.length())) + "\n\n";
-            diagView.setText(c + d);
+            boolean aiOn = !getSharedPreferences("j", MODE_PRIVATE).getString("groq", "").trim().isEmpty();
+            diagView.setText("AI BRAIN: " + (aiOn ? "ON" : "OFF (add Groq key above)") + "\n\n" + c + d);
             uiH.postDelayed(this, 400);
         }
     };
@@ -187,6 +190,36 @@ public class MainActivity extends Activity {
                 startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                         Uri.parse("package:" + getPackageName())))), weight());
         root.addView(row3);
+
+        final EditText keyBox = new EditText(this);
+        keyBox.setHint("Groq API key  (gsk_...)");
+        keyBox.setHintTextColor(Color.parseColor("#8A5A30"));
+        keyBox.setTextColor(Color.parseColor("#FFD9B0"));
+        keyBox.setTextSize(12);
+        keyBox.setSingleLine(true);
+        keyBox.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        keyBox.setTypeface(Typeface.MONOSPACE);
+        keyBox.setPadding(dp(10), dp(10), dp(10), dp(10));
+        GradientDrawable kb = new GradientDrawable();
+        kb.setColor(Color.parseColor("#120804"));
+        kb.setStroke(dp(1), Color.parseColor("#8A3A00"));
+        kb.setCornerRadius(dp(6));
+        keyBox.setBackground(kb);
+        LinearLayout.LayoutParams kp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        kp.topMargin = dp(14);
+        root.addView(keyBox, kp);
+
+        LinearLayout row4 = row();
+        row4.addView(hudButton("SAVE AI KEY", true, 11, v -> {
+            String k = keyBox.getText().toString().trim();
+            sp.edit().putString("groq", k).commit();
+            keyBox.setText("");
+            status.setText(k.isEmpty() ? "AI brain OFF (no key)." : "AI key saved. AI brain ON.");
+        }), weight());
+        row4.addView(hudButton("GET FREE KEY", false, 11, v ->
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://console.groq.com/keys")))), weight());
+        root.addView(row4);
 
         TextView logLabel = text("// SYSTEM LOG", 10, GOLD, true);
         logLabel.setGravity(Gravity.START);
