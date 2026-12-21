@@ -22,6 +22,15 @@ import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.speech.tts.Voice;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.net.URLEncoder;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -36,7 +45,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class JarvisService extends Service {
-    static volatile String diag = "v4 ready\n";
+    static volatile String diag = "v5 ready\n";
     static volatile boolean ON = false;
     static volatile boolean TALK = false;
     static volatile boolean HINDI = true;
@@ -87,6 +96,7 @@ public class JarvisService extends Service {
     private boolean listening = false;
     private boolean running = false;
     private long armedAt = 0;
+    private final ArrayList<String[]> hist = new ArrayList<>();
 
     @Override
     public IBinder onBind(Intent intent) {
@@ -143,7 +153,7 @@ public class JarvisService extends Service {
                         log("mic error " + e);
                     }
                     long delay = (e == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
-                            || e == SpeechRecognizer.ERROR_TOO_MANY_REQUESTS) ? 2000 : 400;
+                            || e == SpeechRecognizer.ERROR_TOO_MANY_REQUESTS) ? 2000 : 150;
                     if (e == SpeechRecognizer.ERROR_CLIENT) { sr.cancel(); }
                     if (running && !speaking) h.postDelayed(listenTask, delay);
                 }
@@ -160,7 +170,7 @@ public class JarvisService extends Service {
                         log("heard: " + pick);
                         handle(pick);
                     }
-                    if (running && !speaking) h.postDelayed(listenTask, 400);
+                    if (running && !speaking) h.postDelayed(listenTask, 150);
                 }
             });
         }
@@ -210,6 +220,8 @@ public class JarvisService extends Service {
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, HINDI ? "hi-IN" : "en-IN");
         i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5);
+        i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 900L);
+        i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 700L);
         i.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName());
         listening = true;
         try {
@@ -337,6 +349,10 @@ public class JarvisService extends Service {
     }
 
     private void run(String q) {
+        run(q, true);
+    }
+
+    private void run(String q, boolean allowAi) {
         Matcher m;
         if (q.matches("(hello|hi|hey|namaste|नमस्ते|हैलो|हेलो|नमस्कार)( there| जी)?")) {
             say("Hello Shiv. All systems online.", "नमस्ते शिव। सारे सिस्टम चालू हैं।");
@@ -450,9 +466,115 @@ public class JarvisService extends Service {
                     "आज " + new SimpleDateFormat("EEEE, d MMMM yyyy", new Locale("hi", "IN")).format(new Date()) + " है।");
             return;
         }
+        if (allowAi && hasKey()) {
+            askAi(q);
+            return;
+        }
         if (openApp(q, true)) return;
         say("Searching for " + q + ".", q + " खोज रहा हूँ।");
         web("https://www.google.com/search?q=" + enc(q));
+    }
+
+    private boolean hasKey() {
+        return !getSharedPreferences("j", MODE_PRIVATE).getString("groq", "").trim().isEmpty();
+    }
+
+    private String systemPrompt() {
+        String lang = HINDI ? "simple spoken Hindi written in Devanagari script (English technical words are fine)"
+                : "Indian English";
+        String today = new SimpleDateFormat("EEEE, d MMMM yyyy", Locale.ENGLISH).format(new Date());
+        return "You are JARVIS, Tony Stark's witty and calm AI butler, now living as a voice assistant on the phone of your user Shiv. "
+                + "Always reply in " + lang + ". Your reply is spoken aloud, so keep it short (one to three sentences), natural, "
+                + "with no markdown, no lists and no emojis. If you do not know something current, say so honestly in a few words. "
+                + "If Shiv asks you to do something on the phone, answer with exactly one line and nothing else, using one of these formats: "
+                + "ACTION:OPEN|app name, ACTION:PLAY|song or video to play on YouTube, ACTION:SEARCH|web search query, "
+                + "ACTION:CALL|phone number digits, ACTION:ALARM|HH:MM in 24 hour time, ACTION:TIMER|seconds. "
+                + "Otherwise just answer the question. Today is " + today + ".";
+    }
+
+    private void askAi(final String q) {
+        final String key = getSharedPreferences("j", MODE_PRIVATE).getString("groq", "").trim();
+        log("thinking...");
+        new Thread(() -> {
+            String reply = null;
+            try {
+                reply = callGroq(key, q);
+            } catch (Throwable t) {
+                log("AI error: " + t.getMessage());
+            }
+            final String out = reply;
+            h.post(() -> onAiReply(q, out));
+        }).start();
+    }
+
+    private String readAll(InputStream is) throws Exception {
+        if (is == null) return "";
+        StringBuilder sb = new StringBuilder();
+        try (BufferedReader br = new BufferedReader(new InputStreamReader(is, "UTF-8"))) {
+            String line;
+            while ((line = br.readLine()) != null) sb.append(line);
+        }
+        return sb.toString();
+    }
+
+    private String callGroq(String key, String q) throws Exception {
+        JSONArray msgs = new JSONArray();
+        msgs.put(new JSONObject().put("role", "system").put("content", systemPrompt()));
+        for (String[] hm : hist) {
+            msgs.put(new JSONObject().put("role", hm[0]).put("content", hm[1]));
+        }
+        msgs.put(new JSONObject().put("role", "user").put("content", q));
+        JSONObject body = new JSONObject()
+                .put("model", "llama-3.3-70b-versatile")
+                .put("messages", msgs)
+                .put("max_tokens", 200)
+                .put("temperature", 0.6);
+        HttpURLConnection c = (HttpURLConnection) new URL("https://api.groq.com/openai/v1/chat/completions").openConnection();
+        c.setRequestMethod("POST");
+        c.setConnectTimeout(8000);
+        c.setReadTimeout(15000);
+        c.setDoOutput(true);
+        c.setRequestProperty("Content-Type", "application/json");
+        c.setRequestProperty("Authorization", "Bearer " + key);
+        c.setRequestProperty("User-Agent", "JARVIS-Android/1.0");
+        try (OutputStream os = c.getOutputStream()) {
+            os.write(body.toString().getBytes("UTF-8"));
+        }
+        int code = c.getResponseCode();
+        String resp = readAll(code >= 200 && code < 300 ? c.getInputStream() : c.getErrorStream());
+        if (code < 200 || code >= 300) throw new Exception("HTTP " + code);
+        JSONObject j = new JSONObject(resp);
+        return j.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content").trim();
+    }
+
+    private void onAiReply(String q, String reply) {
+        if (reply == null || reply.isEmpty()) {
+            say("I could not reach my AI brain. Searching the web instead.",
+                    "मैं अपने AI दिमाग तक नहीं पहुँच पाया। गूगल पर खोज रहा हूँ।");
+            web("https://www.google.com/search?q=" + enc(q));
+            return;
+        }
+        int ai = reply.indexOf("ACTION:");
+        if (ai >= 0) {
+            String line = reply.substring(ai + 7).split("\n")[0].trim();
+            String[] pa = line.split("\\|", 2);
+            String type = pa[0].trim().toUpperCase(Locale.ROOT);
+            String arg = pa.length > 1 ? pa[1].trim() : "";
+            log("AI action: " + type + " " + arg);
+            if (type.equals("OPEN")) run("open " + arg.toLowerCase(Locale.ROOT), false);
+            else if (type.equals("PLAY")) run("play " + arg.toLowerCase(Locale.ROOT), false);
+            else if (type.equals("SEARCH")) run("search " + arg.toLowerCase(Locale.ROOT), false);
+            else if (type.equals("CALL")) run("call " + arg, false);
+            else if (type.equals("ALARM")) run("alarm " + arg, false);
+            else if (type.equals("TIMER")) run("timer " + arg + " seconds", false);
+            else say("Sorry, I did not understand that.", "माफ़ कीजिए, मैं समझ नहीं पाया।");
+            return;
+        }
+        String clean = reply.replaceAll("[*#_`]", "").trim();
+        hist.add(new String[]{"user", q});
+        hist.add(new String[]{"assistant", clean});
+        while (hist.size() > 8) hist.remove(0);
+        say(clean, clean);
     }
 
     private boolean launchPkg(String pkg, String label) {
