@@ -45,10 +45,12 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class JarvisService extends Service {
-    static volatile String diag = "v5 ready\n";
+    static volatile String diag = "v7 ready\n";
     static volatile boolean ON = false;
     static volatile boolean TALK = false;
     static volatile boolean HINDI = true;
+    static volatile boolean FRIDAY = true;
+    static volatile int RANGE = 1;
 
     static void log(String m) {
         String t = new SimpleDateFormat("HH:mm:ss", Locale.ENGLISH).format(new Date()) + " " + m;
@@ -96,6 +98,8 @@ public class JarvisService extends Service {
     private boolean listening = false;
     private boolean running = false;
     private long armedAt = 0;
+    private float peak = -100f;
+    private String voiceKey = "";
     private final ArrayList<String[]> hist = new ArrayList<>();
 
     @Override
@@ -116,6 +120,8 @@ public class JarvisService extends Service {
 
     private void init() {
         HINDI = getSharedPreferences("j", MODE_PRIVATE).getBoolean("hindi", true);
+        FRIDAY = getSharedPreferences("j", MODE_PRIVATE).getBoolean("friday", true);
+        RANGE = getSharedPreferences("j", MODE_PRIVATE).getInt("range", 1);
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         nm.createNotificationChannel(new NotificationChannel("jarvis", "JARVIS",
                 NotificationManager.IMPORTANCE_LOW));
@@ -140,7 +146,7 @@ public class JarvisService extends Service {
             sr.setRecognitionListener(new RecognitionListener() {
                 @Override public void onReadyForSpeech(Bundle p) { }
                 @Override public void onBeginningOfSpeech() { }
-                @Override public void onRmsChanged(float v) { }
+                @Override public void onRmsChanged(float v) { if (v > peak) peak = v; }
                 @Override public void onBufferReceived(byte[] b) { }
                 @Override public void onEndOfSpeech() { }
                 @Override public void onPartialResults(Bundle b) { }
@@ -164,11 +170,21 @@ public class JarvisService extends Service {
                     ArrayList<String> r = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
                     if (r != null && !r.isEmpty()) {
                         String pick = r.get(0);
+                        boolean wakeSeen = false;
                         for (String x : r) {
-                            if (WAKE.matcher(x.toLowerCase(Locale.ROOT)).find()) { pick = x; break; }
+                            if (WAKE.matcher(x.toLowerCase(Locale.ROOT)).find()) { pick = x; wakeSeen = true; break; }
                         }
-                        log("heard: " + pick);
-                        handle(pick);
+                        boolean armed = System.currentTimeMillis() - armedAt < 6000;
+                        if (wakeSeen || armed) {
+                            float need = RANGE == 0 ? -100f : RANGE == 1 ? 3.5f : 6.0f;
+                            String lv = String.format(Locale.ENGLISH, "%.1f", peak);
+                            if (peak >= need) {
+                                log("heard: " + pick + " [" + lv + "]");
+                                handle(pick);
+                            } else {
+                                log("ignored, too far or quiet [" + lv + "]");
+                            }
+                        }
                     }
                     if (running && !speaking) h.postDelayed(listenTask, 150);
                 }
@@ -224,6 +240,7 @@ public class JarvisService extends Service {
         i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 700L);
         i.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName());
         listening = true;
+        peak = -100f;
         try {
             sr.startListening(i);
         } catch (Exception e) {
@@ -233,16 +250,20 @@ public class JarvisService extends Service {
     }
 
     private void applyVoice() {
-        boolean hi = HINDI;
-        if (voiceSet && hi == voiceHi) return;
-        voiceSet = true;
-        voiceHi = hi;
+        String key = (HINDI ? "hi" : "en") + FRIDAY;
+        if (key.equals(voiceKey)) return;
+        voiceKey = key;
         try {
-            int rc = tts.setLanguage(hi ? new Locale("hi", "IN") : new Locale("en", "IN"));
+            boolean hi = HINDI;
+            int rc = tts.setLanguage(hi ? new Locale("hi", "IN")
+                    : (FRIDAY ? new Locale("en", "IE") : new Locale("en", "IN")));
+            if (!hi && FRIDAY && rc < 0) {
+                rc = tts.setLanguage(new Locale("en", "GB"));
+            }
             log("voice lang " + (hi ? "hi" : "en") + " code " + rc);
             pickVoice(hi ? "hi" : "en");
-            tts.setPitch(0.8f);
-            tts.setSpeechRate(0.95f);
+            tts.setPitch(FRIDAY ? 1.1f : 0.8f);
+            tts.setSpeechRate(FRIDAY ? 1.03f : 0.95f);
         } catch (Throwable t) {
             log("voice setup failed");
         }
@@ -250,9 +271,14 @@ public class JarvisService extends Service {
 
     private void pickVoice(String lang) {
         try {
-            String[] pref = lang.equals("hi")
-                    ? new String[]{"hi-in-x-hid", "hi-in-x-hie"}
-                    : new String[]{"en-in-x-end", "en-in-x-ahp"};
+            String[] pref;
+            if (lang.equals("hi")) {
+                pref = FRIDAY ? new String[]{"hi-in-x-hia", "hi-in-x-hic"}
+                        : new String[]{"hi-in-x-hid", "hi-in-x-hie"};
+            } else {
+                pref = FRIDAY ? new String[]{"en-ie-x-", "en-gb-x-gba", "en-gb-x-gbc", "en-gb-x-gbg"}
+                        : new String[]{"en-in-x-end", "en-in-x-ahp"};
+            }
             Set<Voice> vs = tts.getVoices();
             if (vs == null) return;
             for (String k : pref) {
@@ -296,7 +322,7 @@ public class JarvisService extends Service {
                 return;
             }
             run(cmd);
-        } else if (System.currentTimeMillis() - armedAt < 10000) {
+        } else if (System.currentTimeMillis() - armedAt < 6000) {
             armedAt = 0;
             run(q);
         }
@@ -446,6 +472,11 @@ public class JarvisService extends Service {
             openApp(nm, false);
             return;
         }
+        if (hasOpen && nm.isEmpty()) {
+            armedAt = System.currentTimeMillis();
+            say("Which app should I open?", "कौन सा ऐप खोलूँ?");
+            return;
+        }
         if (known(q) != null && toks.length <= 3) {
             openApp(q, false);
             return;
@@ -517,7 +548,27 @@ public class JarvisService extends Service {
         return sb.toString();
     }
 
+    private static final String[] MODELS = {"openai/gpt-oss-120b", "openai/gpt-oss-20b"};
+    private int modelIdx = 0;
+
     private String callGroq(String key, String q) throws Exception {
+        Exception last = null;
+        for (int mi = modelIdx; mi < MODELS.length; mi++) {
+            try {
+                String r = callGroqModel(key, q, MODELS[mi]);
+                modelIdx = mi;
+                return r;
+            } catch (Exception e) {
+                last = e;
+                String m = String.valueOf(e.getMessage());
+                if (!(m.startsWith("HTTP 404") || m.startsWith("HTTP 400"))) throw e;
+                log("model " + MODELS[mi] + " failed, trying next");
+            }
+        }
+        throw last;
+    }
+
+    private String callGroqModel(String key, String q, String model) throws Exception {
         JSONArray msgs = new JSONArray();
         msgs.put(new JSONObject().put("role", "system").put("content", systemPrompt()));
         for (String[] hm : hist) {
@@ -525,9 +576,10 @@ public class JarvisService extends Service {
         }
         msgs.put(new JSONObject().put("role", "user").put("content", q));
         JSONObject body = new JSONObject()
-                .put("model", "llama-3.3-70b-versatile")
+                .put("model", model)
                 .put("messages", msgs)
-                .put("max_tokens", 200)
+                .put("max_completion_tokens", 700)
+                .put("reasoning_effort", "low")
                 .put("temperature", 0.6);
         HttpURLConnection c = (HttpURLConnection) new URL("https://api.groq.com/openai/v1/chat/completions").openConnection();
         c.setRequestMethod("POST");
@@ -542,9 +594,20 @@ public class JarvisService extends Service {
         }
         int code = c.getResponseCode();
         String resp = readAll(code >= 200 && code < 300 ? c.getInputStream() : c.getErrorStream());
-        if (code < 200 || code >= 300) throw new Exception("HTTP " + code);
+        if (code < 200 || code >= 300) {
+            String em = "";
+            try {
+                em = new JSONObject(resp).getJSONObject("error").optString("message", "");
+            } catch (Throwable ignore) {
+            }
+            if (em.length() > 70) em = em.substring(0, 70);
+            throw new Exception("HTTP " + code + " " + em);
+        }
         JSONObject j = new JSONObject(resp);
-        return j.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content").trim();
+        JSONObject msg = j.getJSONArray("choices").getJSONObject(0).getJSONObject("message");
+        String out = msg.optString("content", "").trim();
+        if (out.isEmpty() || out.equals("null")) throw new Exception("empty reply");
+        return out;
     }
 
     private void onAiReply(String q, String reply) {
