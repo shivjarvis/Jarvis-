@@ -127,6 +127,8 @@ public class MainActivity extends Activity {
         final SharedPreferences sp = getSharedPreferences("j", MODE_PRIVATE);
         lastCrash = sp.getString("crash", "");
         JarvisService.HINDI = sp.getBoolean("hindi", true);
+        JarvisService.FRIDAY = sp.getBoolean("friday", true);
+        JarvisService.RANGE = sp.getInt("range", 1);
         final Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler((th, ex) -> {
             StringWriter sw = new StringWriter();
@@ -190,6 +192,24 @@ public class MainActivity extends Activity {
                 startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                         Uri.parse("package:" + getPackageName())))), weight());
         root.addView(row3);
+
+        LinearLayout row5 = row();
+        final Button voiceBtn = hudButton(JarvisService.FRIDAY ? "VOICE: FRIDAY" : "VOICE: JARVIS", false, 11, null);
+        voiceBtn.setOnClickListener(v -> {
+            JarvisService.FRIDAY = !JarvisService.FRIDAY;
+            sp.edit().putBoolean("friday", JarvisService.FRIDAY).commit();
+            voiceBtn.setText(JarvisService.FRIDAY ? "VOICE: FRIDAY" : "VOICE: JARVIS");
+        });
+        row5.addView(voiceBtn, weight());
+        final String[] rangeNames = {"MIC: ANY", "MIC: NORMAL", "MIC: NEAR ONLY"};
+        final Button rangeBtn = hudButton(rangeNames[JarvisService.RANGE], false, 11, null);
+        rangeBtn.setOnClickListener(v -> {
+            JarvisService.RANGE = (JarvisService.RANGE + 1) % 3;
+            sp.edit().putInt("range", JarvisService.RANGE).commit();
+            rangeBtn.setText(rangeNames[JarvisService.RANGE]);
+        });
+        row5.addView(rangeBtn, weight());
+        root.addView(row5);
 
         final EditText keyBox = new EditText(this);
         keyBox.setHint("Groq API key  (gsk_...)");
