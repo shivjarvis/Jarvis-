@@ -72,6 +72,9 @@ public class MainActivity extends Activity {
             String c = lastCrash.isEmpty() ? "" : "LAST CRASH:\n"
                     + lastCrash.substring(0, Math.min(900, lastCrash.length())) + "\n\n";
             boolean aiOn = !getSharedPreferences("j", MODE_PRIVATE).getString("groq", "").trim().isEmpty();
+            if (JarvisService.ON && !JarvisService.live.isEmpty()) {
+                status.setText("HEARING: " + JarvisService.live);
+            }
             diagView.setText("AI BRAIN: " + (aiOn ? "ON" : "OFF (add Groq key below)") + "\n\n" + c + d);
             uiH.postDelayed(this, 400);
         }
@@ -144,7 +147,8 @@ public class MainActivity extends Activity {
         final SharedPreferences sp = getSharedPreferences("j", MODE_PRIVATE);
         lastCrash = sp.getString("crash", "");
         JarvisService.FRIDAY = sp.getBoolean("friday", true);
-        JarvisService.RANGE = sp.getInt("range", 1);
+        JarvisService.RANGE = sp.getInt("range2", 0);
+        JarvisService.LISTEN_EN = sp.getBoolean("listenEn", false);
         final Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler((th, ex) -> {
             StringWriter sw = new StringWriter();
@@ -211,7 +215,7 @@ public class MainActivity extends Activity {
         final Button rangeBtn = hudButton(rangeNames[JarvisService.RANGE], false, 11, null);
         rangeBtn.setOnClickListener(v -> {
             JarvisService.RANGE = (JarvisService.RANGE + 1) % 3;
-            sp.edit().putInt("range", JarvisService.RANGE).commit();
+            sp.edit().putInt("range2", JarvisService.RANGE).commit();
             rangeBtn.setText(rangeNames[JarvisService.RANGE]);
         });
         row2.addView(rangeBtn, weight());
@@ -229,6 +233,13 @@ public class MainActivity extends Activity {
         row4.addView(hudButton("APP PERMISSIONS", false, 11, v ->
                 startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                         Uri.parse("package:" + getPackageName())))), weight());
+        final Button earBtn = hudButton(JarvisService.LISTEN_EN ? "EARS: ENGLISH" : "EARS: HINDI+ENG", false, 11, null);
+        earBtn.setOnClickListener(v -> {
+            JarvisService.LISTEN_EN = !JarvisService.LISTEN_EN;
+            sp.edit().putBoolean("listenEn", JarvisService.LISTEN_EN).commit();
+            earBtn.setText(JarvisService.LISTEN_EN ? "EARS: ENGLISH" : "EARS: HINDI+ENG");
+        });
+        row4.addView(earBtn, weight());
         root.addView(row4);
 
         final EditText keyBox = new EditText(this);
